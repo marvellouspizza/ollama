@@ -303,6 +303,53 @@
     .stop-btn:hover { background: var(--danger); color: #fff; }
     .stop-btn.visible { display: flex; }
 
+    /* ── Image Upload ──────────────────────────────────── */
+    .upload-btn {
+      background: none; border: none;
+      color: var(--text-muted); font-size: 18px;
+      cursor: pointer; padding: 0 8px 0 0;
+      line-height: 1; flex-shrink: 0;
+      transition: color .2s;
+    }
+    .upload-btn:hover { color: var(--accent); }
+
+    #imagePreviewStrip {
+      max-width: 860px; margin: 0 auto 10px;
+      display: none; flex-wrap: wrap; gap: 8px;
+    }
+    .preview-item {
+      position: relative; width: 72px; height: 72px;
+    }
+    .preview-item img {
+      width: 100%; height: 100%;
+      object-fit: cover; border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+    .remove-img {
+      position: absolute; top: -6px; right: -6px;
+      width: 18px; height: 18px;
+      background: var(--danger); color: #fff;
+      border: none; border-radius: 50%;
+      font-size: 13px; line-height: 1;
+      cursor: pointer; display: flex;
+      align-items: center; justify-content: center;
+      padding: 0;
+    }
+    .user-images {
+      display: flex; flex-wrap: wrap; gap: 6px;
+      justify-content: flex-end; max-width: 80%;
+    }
+    .user-images img {
+      max-width: 200px; max-height: 200px;
+      border-radius: var(--radius-sm);
+      object-fit: cover; cursor: pointer;
+      border: 1px solid rgba(255,255,255,.1);
+    }
+    .input-area.drag-over .textarea-wrap {
+      border-color: var(--accent);
+      background: var(--accent-dim);
+    }
+
     .hint { font-size: 11px; color: var(--text-muted); text-align: center; margin-top: 8px; }
 
     /* ── Think toggle options ──────────────────────────── */
@@ -365,8 +412,10 @@
 
 <!-- Input -->
 <div class="input-area">
+  <div id="imagePreviewStrip"></div>
   <div class="input-wrap">
     <div class="textarea-wrap">
+      <button class="upload-btn" title="上传图片" onclick="document.getElementById('imageInput').click()">📎</button>
       <textarea
         id="userInput"
         rows="1"
@@ -377,12 +426,14 @@
     <button class="send-btn" id="sendBtn" title="发送" onclick="sendMessage()">↑</button>
   </div>
   <div class="hint">模型可能会犯错，请自行核实重要信息</div>
+  <input type="file" id="imageInput" accept="image/*" multiple style="display:none" onchange="handleImageInputChange(event)">
 </div>
 
 <script>
 // ── State ───────────────────────────────────────────────
 let messages = [];          // chat history [{role, content}]
 let abortController = null; // for aborting fetch
+let pendingImages = [];     // [{dataUrl, base64}] waiting to be sent
 
 // ── DOM helpers ─────────────────────────────────────────
 const $ = id => document.getElementById(id);
@@ -396,6 +447,68 @@ const emptyState = $('emptyState');
 function getServerUrl() { return $('serverUrl').value.replace(/\/$/, ''); }
 function getModel()     { return $('modelName').value.trim() || 'qwen3.5'; }
 function getThink()     { return $('enableThink').checked; }
+
+// ── Image Upload ─────────────────────────────────────────
+function handleImageInputChange(e) {
+  addImageFiles(e.target.files);
+  e.target.value = ''; // allow re-selecting same file
+}
+
+function addImageFiles(files) {
+  const allowed = Array.from(files).filter(f => f.type.startsWith('image/'));
+  for (const file of allowed) {
+    const reader = new FileReader();
+    reader.onload = ev => {
+      const dataUrl = ev.target.result;
+      const base64  = dataUrl.split(',')[1];
+      pendingImages.push({ dataUrl, base64 });
+      renderImagePreviews();
+    };
+    reader.readAsDataURL(file);
+  }
+}
+
+function renderImagePreviews() {
+  const strip = $('imagePreviewStrip');
+  strip.innerHTML = '';
+  if (pendingImages.length === 0) { strip.style.display = 'none'; return; }
+  strip.style.display = 'flex';
+  pendingImages.forEach((img, i) => {
+    const item = document.createElement('div');
+    item.className = 'preview-item';
+    item.innerHTML = `
+      <img src="${img.dataUrl}" alt="image ${i + 1}">
+      <button class="remove-img" onclick="removeImage(${i})" title="移除">×</button>`;
+    strip.appendChild(item);
+  });
+}
+
+function removeImage(index) {
+  pendingImages.splice(index, 1);
+  renderImagePreviews();
+}
+
+// ── Drag-and-drop images onto input area ─────────────────
+const inputAreaEl = document.querySelector('.input-area');
+inputAreaEl.addEventListener('dragover', e => {
+  e.preventDefault();
+  if ([...e.dataTransfer.items].some(i => i.kind === 'file' && i.type.startsWith('image/')))
+    inputAreaEl.classList.add('drag-over');
+});
+inputAreaEl.addEventListener('dragleave', () => inputAreaEl.classList.remove('drag-over'));
+inputAreaEl.addEventListener('drop', e => {
+  e.preventDefault();
+  inputAreaEl.classList.remove('drag-over');
+  addImageFiles(e.dataTransfer.files);
+});
+
+// ── Paste images from clipboard ───────────────────────────
+document.addEventListener('paste', e => {
+  const items = [...(e.clipboardData?.items || [])];
+  const images = items.filter(i => i.kind === 'file' && i.type.startsWith('image/'))
+                       .map(i => i.getAsFile());
+  if (images.length > 0) addImageFiles(images);
+});
 
 function toggleSettings() {
   $('settingsPanel').classList.toggle('open');
@@ -472,14 +585,20 @@ userInput.addEventListener('keydown', e => {
 });
 
 // ── Render a user message bubble ─────────────────────────
-function appendUserBubble(text) {
+function appendUserBubble(text, images = []) {
   emptyState.style.display = 'none';
+  const imgsHtml = images.length
+    ? `<div class="user-images">${images.map(img =>
+        `<img src="${img.dataUrl}" alt="图片" onclick="this.closest('.user-images').classList.toggle('expanded')">`
+      ).join('')}</div>`
+    : '';
   const div = document.createElement('div');
   div.className = 'message user';
   div.innerHTML = `
     <div class="avatar">👤</div>
     <div class="bubble-wrap">
-      <div class="content-bubble">${escapeHtml(text)}</div>
+      ${imgsHtml}
+      ${text ? `<div class="content-bubble">${escapeHtml(text)}</div>` : ''}
     </div>`;
   messagesEl.appendChild(div);
   scrollToBottom();
@@ -553,14 +672,19 @@ function scrollToBottom() {
 // ── Main: send message ───────────────────────────────────
 async function sendMessage() {
   const text = userInput.value.trim();
-  if (!text || abortController) return;
+  const imgs  = pendingImages.slice(); // snapshot current images
+  if ((!text && imgs.length === 0) || abortController) return;
 
   userInput.value = '';
   userInput.style.height = 'auto';
+  pendingImages = [];
+  renderImagePreviews();
 
-  // push to history
-  messages.push({ role: 'user', content: text });
-  appendUserBubble(text);
+  // push to history — include images if present
+  const userMsg = { role: 'user', content: text };
+  if (imgs.length > 0) userMsg.images = imgs.map(img => img.base64);
+  messages.push(userMsg);
+  appendUserBubble(text, imgs);
 
   // setup UI
   sendBtn.disabled = true;
