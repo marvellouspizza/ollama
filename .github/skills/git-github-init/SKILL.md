@@ -24,20 +24,22 @@ argument-hint: '仓库名称（可选，默认使用当前目录名）'
 ```bash
 git init
 git add .
-git commit -m "初始提交"
+git commit -m "Initial commit: <one-line description of the project>"
 ```
+
+提交信息格式：`Initial commit: <项目用途简述>`，例如：
+- `Initial commit: Ollama web UI for local LLM chat`
+- `Initial commit: personal portfolio site`
 
 ### 2. 创建远程仓库并推送
 
-**公开仓库：**
-```bash
-gh repo create <仓库名> --public --source=. --remote=origin --push
-```
+默认创建**私有仓库**，推送到个人账户：
 
-**私有仓库：**
 ```bash
 gh repo create <仓库名> --private --source=. --remote=origin --push
 ```
+
+如需公开仓库，将 `--private` 替换为 `--public`。
 
 > `--source=.` 指定当前目录，`--remote=origin` 自动添加远程地址，`--push` 自动推送。
 
