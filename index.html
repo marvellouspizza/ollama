@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ollama Chat</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface2: #21262d;
+      --border: #30363d;
+      --text: #e6edf3;
+      --text-muted: #8b949e;
+      --accent: #58a6ff;
+      --accent-dim: #1f6feb33;
+      --user-bg: #1f6feb;
+      --think-bg: #1c1f26;
+      --think-border: #f0883320;
+      --think-accent: #f08833;
+      --success: #3fb950;
+      --danger: #f85149;
+      --radius: 12px;
+      --radius-sm: 6px;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Header ────────────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 20px;
+      height: 56px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .logo {
+      width: 28px; height: 28px;
+      background: linear-gradient(135deg, #58a6ff, #a371f7);
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 15px;
+    }
+    header h1 { font-size: 16px; font-weight: 600; flex: 1; }
+    .status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      transition: background .3s;
+    }
+    .status-dot.online { background: var(--success); box-shadow: 0 0 6px var(--success); }
+    .status-dot.error  { background: var(--danger); }
+    #statusText { font-size: 12px; color: var(--text-muted); }
+
+    .settings-btn {
+      background: none; border: 1px solid var(--border);
+      color: var(--text-muted); border-radius: var(--radius-sm);
+      padding: 4px 10px; font-size: 12px; cursor: pointer;
+      transition: all .2s;
+    }
+    .settings-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* ── Settings Panel ────────────────────────────────── */
+    #settingsPanel {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      display: none;
+      gap: 12px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    #settingsPanel.open { display: flex; }
+    .setting-group { display: flex; align-items: center; gap: 8px; }
+    .setting-group label { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+    .setting-group input, .setting-group select {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: var(--radius-sm);
+      padding: 5px 10px;
+      font-size: 13px;
+      outline: none;
+      transition: border-color .2s;
+    }
+    .setting-group input:focus, .setting-group select:focus {
+      border-color: var(--accent);
+    }
+    #serverUrl { width: 260px; }
+    .check-btn {
+      background: var(--accent-dim); border: 1px solid var(--accent);
+      color: var(--accent); border-radius: var(--radius-sm);
+      padding: 5px 12px; font-size: 12px; cursor: pointer;
+      transition: all .2s;
+    }
+    .check-btn:hover { background: var(--accent); color: #000; }
+
+    /* ── Messages ──────────────────────────────────────── */
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      scroll-behavior: smooth;
+    }
+    #messages::-webkit-scrollbar { width: 4px; }
+    #messages::-webkit-scrollbar-track { background: transparent; }
+    #messages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    .empty-state {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: var(--text-muted);
+    }
+    .empty-state .icon { font-size: 48px; opacity: .4; }
+    .empty-state p { font-size: 14px; }
+
+    /* ── Message Bubble ────────────────────────────────── */
+    .message { display: flex; gap: 10px; max-width: 860px; width: 100%; margin: 0 auto; }
+    .message.user { flex-direction: row-reverse; }
+
+    .avatar {
+      width: 32px; height: 32px; border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 14px; flex-shrink: 0; margin-top: 2px;
+    }
+    .message.user .avatar {
+      background: var(--user-bg);
+    }
+    .message.assistant .avatar {
+      background: linear-gradient(135deg, #58a6ff, #a371f7);
+    }
+
+    .bubble-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+    .message.user .bubble-wrap { align-items: flex-end; }
+
+    /* Thinking block */
+    .think-block {
+      background: var(--think-bg);
+      border: 1px solid var(--think-border);
+      border-left: 3px solid var(--think-accent);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      width: 100%;
+    }
+    .think-header {
+      display: flex; align-items: center; gap: 6px;
+      padding: 7px 12px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 12px;
+      color: var(--think-accent);
+      background: #f0883308;
+    }
+    .think-header:hover { background: #f0883315; }
+    .think-chevron { transition: transform .2s; font-size: 10px; }
+    .think-block.collapsed .think-chevron { transform: rotate(-90deg); }
+    .think-content {
+      padding: 10px 12px;
+      font-size: 13px;
+      color: var(--text-muted);
+      line-height: 1.65;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border-top: 1px solid var(--think-border);
+      max-height: 300px;
+      overflow-y: auto;
+    }
+    .think-block.collapsed .think-content { display: none; }
+
+    /* Content bubble */
+    .content-bubble {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 16px;
+      font-size: 14px;
+      line-height: 1.7;
+      word-break: break-word;
+      width: 100%;
+    }
+    .message.user .content-bubble {
+      background: var(--user-bg);
+      border-color: transparent;
+      width: auto;
+      max-width: 80%;
+    }
+
+    /* Markdown-like formatting */
+    .content-bubble code {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: "SF Mono", "Fira Code", monospace;
+      font-size: 13px;
+    }
+    .content-bubble pre {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 12px;
+      overflow-x: auto;
+      margin: 8px 0;
+    }
+    .content-bubble pre code {
+      background: none; border: none; padding: 0;
+      font-size: 13px; line-height: 1.5;
+    }
+    .content-bubble p { margin: 4px 0; }
+    .content-bubble ul, .content-bubble ol { padding-left: 20px; margin: 4px 0; }
+    .content-bubble strong { color: #fff; }
+    .content-bubble h1, .content-bubble h2, .content-bubble h3 {
+      margin: 8px 0 4px; line-height: 1.3;
+    }
+
+    /* Cursor blink */
+    .cursor {
+      display: inline-block;
+      width: 2px; height: 1em;
+      background: var(--accent);
+      margin-left: 2px;
+      vertical-align: text-bottom;
+      animation: blink .7s steps(1) infinite;
+    }
+    @keyframes blink { 50% { opacity: 0; } }
+
+    /* ── Input Area ────────────────────────────────────── */
+    .input-area {
+      padding: 16px 20px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .input-wrap {
+      max-width: 860px; margin: 0 auto;
+      display: flex; gap: 10px; align-items: flex-end;
+    }
+    .textarea-wrap {
+      flex: 1;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      display: flex; align-items: flex-end;
+      padding: 10px 14px;
+      transition: border-color .2s;
+    }
+    .textarea-wrap:focus-within { border-color: var(--accent); }
+    #userInput {
+      flex: 1;
+      background: none; border: none; outline: none;
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.5;
+      resize: none;
+      max-height: 160px;
+      font-family: inherit;
+    }
+    #userInput::placeholder { color: var(--text-muted); }
+
+    .send-btn {
+      width: 40px; height: 40px;
+      background: var(--accent);
+      border: none; border-radius: 10px;
+      color: #000; font-size: 16px;
+      cursor: pointer; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      transition: all .2s;
+    }
+    .send-btn:hover:not(:disabled) { background: #79b8ff; transform: scale(1.05); }
+    .send-btn:disabled { background: var(--surface2); color: var(--text-muted); cursor: not-allowed; transform: none; }
+
+    .stop-btn {
+      width: 40px; height: 40px;
+      background: #f8514920;
+      border: 1px solid var(--danger);
+      border-radius: 10px;
+      color: var(--danger); font-size: 14px;
+      cursor: pointer; flex-shrink: 0;
+      display: none; align-items: center; justify-content: center;
+      transition: all .2s;
+    }
+    .stop-btn:hover { background: var(--danger); color: #fff; }
+    .stop-btn.visible { display: flex; }
+
+    .hint { font-size: 11px; color: var(--text-muted); text-align: center; margin-top: 8px; }
+
+    /* ── Think toggle options ──────────────────────────── */
+    .think-toggle {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 12px; color: var(--text-muted); cursor: pointer;
+      padding: 2px 0;
+    }
+    .think-toggle input { accent-color: var(--think-accent); cursor: pointer; }
+
+    /* ── Animations ────────────────────────────────────── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    .message { animation: fadeUp .25s ease; }
+
+    /* ── Scrollbar ─────────────────────────────────────── */
+    .think-content::-webkit-scrollbar { width: 3px; }
+    .think-content::-webkit-scrollbar-thumb { background: var(--border); }
+  </style>
+</head>
+<body>
+
+<!-- Header -->
+<header>
+  <div class="logo">🦙</div>
+  <h1>Ollama Chat</h1>
+  <div class="status-dot" id="statusDot"></div>
+  <span id="statusText">未连接</span>
+  <button class="settings-btn" onclick="toggleSettings()">⚙ 设置</button>
+</header>
+
+<!-- Settings -->
+<div id="settingsPanel">
+  <div class="setting-group">
+    <label>服务器</label>
+    <input type="text" id="serverUrl" value="http://192.168.50.160:11434" placeholder="http://host:11434" />
+  </div>
+  <div class="setting-group">
+    <label>模型</label>
+    <input type="text" id="modelName" value="qwen3.5" placeholder="model name" style="width:140px" />
+  </div>
+  <div class="setting-group">
+    <label class="think-toggle">
+      <input type="checkbox" id="enableThink" checked />
+      启用思考模式
+    </label>
+  </div>
+  <button class="check-btn" onclick="checkConnection()">检测连接</button>
+</div>
+
+<!-- Messages -->
+<div id="messages">
+  <div class="empty-state" id="emptyState">
+    <div class="icon">💬</div>
+    <p>开始和 Ollama 对话吧</p>
+  </div>
+</div>
+
+<!-- Input -->
+<div class="input-area">
+  <div class="input-wrap">
+    <div class="textarea-wrap">
+      <textarea
+        id="userInput"
+        rows="1"
+        placeholder="输入消息… (Enter 发送，Shift+Enter 换行)"
+      ></textarea>
+    </div>
+    <button class="stop-btn" id="stopBtn" title="停止生成" onclick="stopGeneration()">■</button>
+    <button class="send-btn" id="sendBtn" title="发送" onclick="sendMessage()">↑</button>
+  </div>
+  <div class="hint">模型可能会犯错，请自行核实重要信息</div>
+</div>
+
+<script>
+// ── State ───────────────────────────────────────────────
+let messages = [];          // chat history [{role, content}]
+let abortController = null; // for aborting fetch
+
+// ── DOM helpers ─────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const messagesEl = $('messages');
+const userInput  = $('userInput');
+const sendBtn    = $('sendBtn');
+const stopBtn    = $('stopBtn');
+const emptyState = $('emptyState');
+
+// ── Settings ────────────────────────────────────────────
+function getServerUrl() { return $('serverUrl').value.replace(/\/$/, ''); }
+function getModel()     { return $('modelName').value.trim() || 'qwen3.5'; }
+function getThink()     { return $('enableThink').checked; }
+
+function toggleSettings() {
+  $('settingsPanel').classList.toggle('open');
+}
+
+async function checkConnection() {
+  const dot  = $('statusDot');
+  const text = $('statusText');
+  dot.className = 'status-dot';
+  text.textContent = '检测中…';
+
+  // file:// 协议下 origin 为 null，Ollama CORS 会拒绝请求
+  if (location.protocol === 'file:') {
+    dot.className = 'status-dot error';
+    text.textContent = 'file:// 协议不支持，请用本地服务器打开';
+    showCorsHint();
+    return;
+  }
+
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 5000);
+  try {
+    const res = await fetch(`${getServerUrl()}/api/tags`, { signal: ac.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      dot.className = 'status-dot online';
+      text.textContent = `已连接 · ${data.models?.length ?? 0} 个模型`;
+      hideCorsHint();
+    } else {
+      throw new Error('HTTP ' + res.status);
+    }
+  } catch (e) {
+    clearTimeout(timer);
+    dot.className = 'status-dot error';
+    const isCors = e.name === 'TypeError' && !navigator.onLine === false;
+    text.textContent = isCors ? 'CORS / 网络错误，请检查服务器或启动方式' : ('连接失败: ' + e.message);
+    showCorsHint();
+  }
+}
+
+function showCorsHint() {
+  if ($('corsHint')) return;
+  const hint = document.createElement('div');
+  hint.id = 'corsHint';
+  hint.style.cssText = `
+    background:#f0883315;border:1px solid #f0883340;border-left:3px solid #f08833;
+    padding:12px 16px;border-radius:6px;font-size:13px;line-height:1.7;color:#e6edf3;
+    max-width:860px;margin:0 auto;
+  `;
+  hint.innerHTML = `
+    <strong style="color:#f08833">⚠ 需通过本地 HTTP 服务器访问</strong><br>
+    直接用 <code style="background:#0d1117;padding:1px 5px;border-radius:4px">file://</code> 打开会被浏览器 CORS 策略拦截。<br>
+    请在终端运行以下命令后访问 <strong>http://localhost:8080</strong>：<br>
+    <code style="display:block;margin-top:8px;background:#0d1117;padding:8px 10px;border-radius:6px">
+      cd /Users/pizza/ollama && bash start.sh
+    </code>
+    <span style="color:#8b949e;font-size:12px">或直接运行：python3 -m http.server 8080</span>
+  `;
+  messagesEl.insertBefore(hint, messagesEl.firstChild);
+}
+
+function hideCorsHint() {
+  $('corsHint')?.remove();
+}
+
+// ── Textarea auto-resize ─────────────────────────────────
+userInput.addEventListener('input', () => {
+  userInput.style.height = 'auto';
+  userInput.style.height = Math.min(userInput.scrollHeight, 160) + 'px';
+});
+userInput.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+});
+
+// ── Render a user message bubble ─────────────────────────
+function appendUserBubble(text) {
+  emptyState.style.display = 'none';
+  const div = document.createElement('div');
+  div.className = 'message user';
+  div.innerHTML = `
+    <div class="avatar">👤</div>
+    <div class="bubble-wrap">
+      <div class="content-bubble">${escapeHtml(text)}</div>
+    </div>`;
+  messagesEl.appendChild(div);
+  scrollToBottom();
+  return div;
+}
+
+// ── Render an assistant bubble (streaming-ready) ─────────
+function appendAssistantBubble() {
+  const div = document.createElement('div');
+  div.className = 'message assistant';
+  div.innerHTML = `
+    <div class="avatar">🦙</div>
+    <div class="bubble-wrap">
+      <div class="think-block collapsed" id="thinkBlock" style="display:none">
+        <div class="think-header" onclick="toggleThink(this)">
+          <span>💭 思考过程</span>
+          <span style="flex:1"></span>
+          <span class="think-chevron">▼</span>
+        </div>
+        <div class="think-content" id="thinkContent"></div>
+      </div>
+      <div class="content-bubble" id="mainContent"><span class="cursor"></span></div>
+    </div>`;
+  messagesEl.appendChild(div);
+  scrollToBottom();
+  return div;
+}
+
+function toggleThink(header) {
+  header.closest('.think-block').classList.toggle('collapsed');
+}
+
+// ── Simple markdown renderer ─────────────────────────────
+function renderMarkdown(text) {
+  return text
+    // code blocks
+    .replace(/```(\w*)\n?([\s\S]*?)```/g, (_, lang, code) =>
+      `<pre><code>${escapeHtml(code.trim())}</code></pre>`)
+    // inline code
+    .replace(/`([^`]+)`/g, (_, c) => `<code>${escapeHtml(c)}</code>`)
+    // bold
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    // italic
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    // headings
+    .replace(/^### (.+)$/gm, '<h3>$1</h3>')
+    .replace(/^## (.+)$/gm,  '<h2>$1</h2>')
+    .replace(/^# (.+)$/gm,   '<h1>$1</h1>')
+    // unordered list
+    .replace(/^[-*] (.+)$/gm, '<li>$1</li>')
+    // ordered list
+    .replace(/^\d+\. (.+)$/gm, '<li>$1</li>')
+    // line breaks → <p>
+    .split('\n\n').map(p => {
+      p = p.trim();
+      if (!p) return '';
+      if (p.startsWith('<')) return p;
+      return `<p>${p.replace(/\n/g, '<br>')}</p>`;
+    }).join('');
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+          .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+function scrollToBottom() {
+  messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+// ── Main: send message ───────────────────────────────────
+async function sendMessage() {
+  const text = userInput.value.trim();
+  if (!text || abortController) return;
+
+  userInput.value = '';
+  userInput.style.height = 'auto';
+
+  // push to history
+  messages.push({ role: 'user', content: text });
+  appendUserBubble(text);
+
+  // setup UI
+  sendBtn.disabled = true;
+  stopBtn.classList.add('visible');
+  abortController = new AbortController();
+
+  const bubble      = appendAssistantBubble();
+  const thinkBlock  = bubble.querySelector('#thinkBlock');
+  const thinkContent= bubble.querySelector('#thinkContent');
+  const mainContent = bubble.querySelector('#mainContent');
+
+  let thinkText   = '';
+  let contentText = '';
+  let firstChunk  = true;
+
+  try {
+    const res = await fetch(`${getServerUrl()}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: getModel(),
+        messages,
+        think: getThink(),
+        stream: true,
+      }),
+      signal: abortController.signal,
+    });
+
+    if (!res.ok) {
+      const err = await res.text();
+      throw new Error(`HTTP ${res.status}: ${err}`);
+    }
+
+    const reader  = res.body.getReader();
+    const decoder = new TextDecoder();
+    let   buffer  = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop(); // keep incomplete line
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+
+        let obj;
+        try { obj = JSON.parse(trimmed); } catch { continue; }
+
+        const msg = obj.message || {};
+
+        // ── Thinking field (Ollama think: true)
+        if (msg.thinking) {
+          thinkText += msg.thinking;
+          thinkBlock.style.display = '';
+          thinkContent.textContent = thinkText;
+          scrollToBottom();
+        }
+
+        // ── Content field
+        if (msg.content) {
+          if (firstChunk) {
+            mainContent.innerHTML = '';
+            firstChunk = false;
+          }
+          contentText += msg.content;
+          mainContent.innerHTML = renderMarkdown(contentText) + '<span class="cursor"></span>';
+          scrollToBottom();
+        }
+
+        // done
+        if (obj.done) {
+          mainContent.innerHTML = renderMarkdown(contentText);
+          // collapse think block after done
+          if (thinkText) {
+            thinkBlock.classList.add('collapsed');
+          }
+          break;
+        }
+      }
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') {
+      mainContent.innerHTML = renderMarkdown(contentText) +
+        '<p style="color:var(--text-muted);font-size:12px;margin-top:6px">⏹ 已停止生成</p>';
+    } else {
+      mainContent.innerHTML =
+        `<span style="color:var(--danger)">❌ 错误: ${escapeHtml(e.message)}</span>`;
+    }
+  } finally {
+    abortController = null;
+    sendBtn.disabled = false;
+    stopBtn.classList.remove('visible');
+
+    // push final assistant message to history
+    if (contentText) {
+      messages.push({ role: 'assistant', content: contentText });
+    }
+    userInput.focus();
+  }
+}
+
+// ── Stop generation ──────────────────────────────────────
+function stopGeneration() {
+  abortController?.abort();
+}
+
+// ── Init ─────────────────────────────────────────────────
+checkConnection();
+userInput.focus();
+</script>
+</body>
+</html>
